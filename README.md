@@ -300,3 +300,11 @@ Windows 日志 -> 应用程序
 - 当前仓库远端：`origin`
 
 本项目保留原项目出处，并对账号持久化、日志、异常处理、专项完成和界面交互进行了独立增强。
+
+## 课件自动化开发规范
+
+浏览器课件自动化、答案包格式、任务类型识别和验收要求记录在：
+
+- [WeLearn Course Automation Skill](.cursor/skills/welearn-course-automation/SKILL.md)
+- [答案包格式](.cursor/skills/welearn-course-automation/ANSWER_SCHEMA.md)
+- [已观察到的课件任务模式](.cursor/skills/welearn-course-automation/TASK_PATTERNS.md)

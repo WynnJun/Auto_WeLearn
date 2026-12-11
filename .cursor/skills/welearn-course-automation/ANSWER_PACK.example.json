@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "course": {
+    "cid": "4452",
+    "name": "全新版大学高阶英语：综合教程 1"
+  },
+  "source": {
+    "name": "User-provided answer key",
+    "provided_at": "2026-12-12"
+  },
+  "tasks": [
+    {
+      "scoid": "m-1-1-1",
+      "title": "Pre-Reading Task",
+      "type": "fill",
+      "questions": [
+        {
+          "id": "blank-1",
+          "prompt": "psychological 1)",
+          "answer": "support"
+        },
+        {
+          "id": "blank-2",
+          "prompt": "registered 2)",
+          "answer": "for classes"
+        }
+      ]
+    },
+    {
+      "scoid": "m-1-1-2",
+      "title": "Words & Expressions in Text A",
+      "type": "choice",
+      "questions": [
+        {
+          "id": "q1",
+          "prompt": "请选出「in the first place」的词义",
+          "answer": "首先"
+        },
+        {
+          "id": "q2",
+          "prompt": "请选出「involve」的词义",
+          "answer": "使参与，使卷入"
+        }
+      ]
+    },
+    {
+      "scoid": "m-1-1-24",
+      "title": "Speaking Practice",
+      "type": "recording",
+      "recordings": [
+        {
+          "id": "recording-1",
+          "audio_file": "audio/speaking-1.mp3",
+          "text": "Optional transcript used to generate TTS.",
+          "max_seconds": 120
+        }
+      ]
+    }
+  ]
+}

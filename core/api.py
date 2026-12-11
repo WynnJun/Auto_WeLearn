@@ -1,8 +1,14 @@
+import logging
 import re
 import time
 import requests
 from typing import Dict, List, Optional, Tuple, Any
 from core.crypto import generate_cipher_text
+from core.messages import friendly_error
+
+
+logger = logging.getLogger(__name__)
+
 
 class WeLearnClient:
     BASE_URL = "https://welearn.sflep.com"
@@ -21,11 +27,11 @@ class WeLearnClient:
             )
 
             if response.status_code != 200:
-                return False, f"网络请求失败，状态码: {response.status_code}"
+                return False, f"网络请求失败，状态码：{response.status_code}"
 
             url_parts = response.url.split("%26")
             if len(url_parts) < 7:
-                return False, "登录URL格式异常"
+                return False, "登录地址格式异常"
 
             code_challenge = (url_parts[4].split("%3D")[1] if len(url_parts[4].split("%3D")) > 1 else "")
             state = (url_parts[6].split("%3D")[1] if len(url_parts[6].split("%3D")) > 1 else "")
@@ -50,7 +56,7 @@ class WeLearnClient:
             )
 
             if response.status_code != 200:
-                return False, f"登录请求失败，状态码: {response.status_code}"
+                return False, f"登录请求失败，状态码：{response.status_code}"
 
             result = response.json()
             code = result.get("code", -1)
@@ -69,7 +75,8 @@ class WeLearnClient:
                 return False, "登录失败"
 
         except Exception as e:
-            return False, f"登录过程中发生错误: {str(e)}"
+            logger.exception("Login request failed for %s", username)
+            return False, friendly_error(e, "登录失败")
 
     def get_courses(self) -> Tuple[bool, List, str]:
         try:
@@ -81,7 +88,7 @@ class WeLearnClient:
             )
 
             if response.status_code != 200:
-                return False, [], f"获取课程失败，状态码: {response.status_code}"
+                return False, [], f"获取课程失败，状态码：{response.status_code}"
 
             data = response.json()
             if not data.get("clist"):
@@ -89,7 +96,8 @@ class WeLearnClient:
 
             return True, data["clist"], "获取课程成功"
         except Exception as e:
-            return False, [], f"获取课程列表失败: {str(e)}"
+            logger.exception("Unable to get the course list")
+            return False, [], friendly_error(e, "获取课程列表失败")
 
     def get_course_info(self, cid) -> Tuple[bool, Optional[Dict], str]:
         try:
@@ -97,7 +105,7 @@ class WeLearnClient:
             response = self.session.get(url, timeout=10)
 
             if response.status_code != 200:
-                return False, None, f"获取课程信息失败，状态码: {response.status_code}"
+                return False, None, f"获取课程信息失败，状态码：{response.status_code}"
 
             uid_match = re.search(r'"uid":\s*(\d+),', response.text)
             classid_match = re.search(r'"classid":"(\w+)"', response.text)
@@ -117,7 +125,7 @@ class WeLearnClient:
             )
 
             if response.status_code != 200:
-                return False, None, f"获取单元信息失败，状态码: {response.status_code}"
+                return False, None, f"获取单元信息失败，状态码：{response.status_code}"
 
             data = response.json()
             if "info" not in data:
@@ -127,7 +135,8 @@ class WeLearnClient:
             return True, result_data, "获取单元信息成功"
 
         except Exception as e:
-            return False, None, f"获取课程单元失败: {str(e)}"
+            logger.exception("Unable to get course information for %s", cid)
+            return False, None, friendly_error(e, "获取课程单元失败")
 
     def get_sco_leaves(self, cid, uid, classid, unit_idx) -> Tuple[bool, List, str]:
         try:
@@ -145,9 +154,34 @@ class WeLearnClient:
 
             response = self.session.get(url, params=params, headers=headers, timeout=10)
             data = response.json()
-            return True, data.get("info", []), "Success"
+            return True, data.get("info", []), "获取单元详情成功"
         except Exception as e:
-            return False, [], str(e)
+            logger.exception("Unable to get course leaves for unit %s", unit_idx)
+            return False, [], friendly_error(e, "获取单元详情失败")
+
+    def get_sco_details(self, cid, scoid, uid) -> Tuple[bool, Dict, str]:
+        """Get required and used learning time for one SCO item."""
+        try:
+            response = self.session.post(
+                f"{self.BASE_URL}/Ajax/SCO.aspx",
+                params={"uid": uid},
+                data={
+                    "action": "scoAddr",
+                    "cid": cid,
+                    "scoid": scoid,
+                },
+                timeout=10,
+            )
+            if response.status_code != 200:
+                return False, {}, f"获取课程详情失败，状态码：{response.status_code}"
+
+            data = response.json()
+            if data.get("ret", -1) != 0:
+                return False, {}, data.get("msg") or "平台未返回课程详情"
+            return True, data, "获取课程详情成功"
+        except Exception as exc:
+            logger.exception("Unable to get SCO details for %s", scoid)
+            return False, {}, friendly_error(exc, "获取课程详情失败")
 
     def submit_course_progress(self, cid, uid, classid, scoid, accuracy) -> Tuple[int, int, int, int]:
         way1_succeed, way1_failed, way2_succeed, way2_failed = 0, 0, 0, 0
@@ -221,39 +255,89 @@ class WeLearnClient:
                 way2_failed = 1
 
         except Exception:
+            logger.exception(
+                "Unable to submit progress for course %s, lesson %s", cid, scoid
+            )
             way1_failed = 1
             way2_failed = 1
 
         return way1_succeed, way1_failed, way2_succeed, way2_failed
 
-    def simulate_time(self, cid, uid, scoid, learning_time) -> bool:
+    def simulate_time_verified(
+        self,
+        cid,
+        uid,
+        classid,
+        scoid,
+        learning_time,
+        stop_check=None,
+        initial_seconds=0,
+    ) -> Tuple[bool, str]:
+        """Complete one SCO and verify that the platform accepted the record."""
         try:
-            common_data = {"uid": uid, "cid": cid, "scoid": scoid}
+            common_data = {
+                "uid": uid,
+                "cid": cid,
+                "scoid": scoid,
+            }
             common_headers = {
                 "Referer": f"{self.BASE_URL}/student/StudyCourse.aspx"
             }
             ajax_url = f"{self.BASE_URL}/Ajax/SCO.aspx"
 
-            self.session.post(
+            start_response = self.session.post(
                 ajax_url,
-                data={**common_data, "action": "startsco160928"},
+                params={"uid": uid},
+                data={
+                    **common_data,
+                    "action": "startsco160928",
+                    "classid": classid,
+                    "tid": "-1",
+                },
                 headers=common_headers,
+                timeout=10,
             )
+            if start_response.status_code != 200:
+                return False, f"开始学习失败，状态码：{start_response.status_code}"
+            start_data = start_response.json()
+            if start_data.get("ret", -1) != 0:
+                return False, start_data.get("msg") or "平台拒绝开始本次学习"
+            if str(start_data.get("enableview", "")).lower() == "true":
+                return False, "该课程当前处于复习模式，平台不会记录学习时长"
+
+            required_seconds = int(start_data.get("timelitsec") or learning_time)
+            initial_seconds = max(0, int(initial_seconds))
+            total_seconds = initial_seconds
 
             for current_time in range(1, learning_time + 1):
+                if stop_check and stop_check():
+                    return False, "任务已停止"
                 time.sleep(1)
+                total_seconds += 1
                 if current_time % 60 == 0:
-                    self.session.post(
+                    keep_response = self.session.post(
                         ajax_url,
+                        params={"uid": uid},
                         data={
                             **common_data,
                             "action": "keepsco_with_getticket_with_updatecmitime",
+                            "session_time": current_time,
+                            "total_time": self._format_seconds(total_seconds),
+                            "timelimitsec": required_seconds,
+                            "endcaltime": "false",
                         },
                         headers=common_headers,
+                        timeout=10,
                     )
+                    if keep_response.status_code != 200:
+                        return False, f"学习心跳失败，状态码：{keep_response.status_code}"
+                    keep_data = keep_response.json()
+                    if keep_data.get("ret", -1) not in (0, 1):
+                        return False, keep_data.get("msg") or "平台未接受学习心跳"
 
-            self.session.post(
+            finish_response = self.session.post(
                 ajax_url,
+                params={"uid": uid},
                 data={
                     **common_data,
                     "action": "savescoinfo160928",
@@ -262,10 +346,49 @@ class WeLearnClient:
                     "status": "unknown",
                     "cstatus": "completed",
                     "trycount": "0",
+                    "tid": "-1",
+                    "endcaltime": "true",
                 },
                 headers=common_headers,
+                timeout=10,
             )
+            if finish_response.status_code != 200:
+                return False, f"提交学习记录失败，状态码：{finish_response.status_code}"
+            finish_data = finish_response.json()
+            if finish_data.get("ret", -1) != 0:
+                return False, finish_data.get("msg") or "平台未接受本次学习记录"
 
-            return True
-        except Exception:
-            return False
+            accepted_seconds = finish_data.get("seconds")
+            if accepted_seconds is not None:
+                return True, f"平台已接受，本次记录 {accepted_seconds} 秒"
+            return True, "平台已接受本次学习记录"
+        except Exception as exc:
+            logger.exception("Unable to simulate time for course %s, lesson %s", cid, scoid)
+            return False, friendly_error(exc, "完成课程失败")
+
+    def simulate_time(
+        self,
+        cid,
+        uid,
+        scoid,
+        learning_time,
+        stop_check=None,
+        classid="",
+        initial_seconds=0,
+    ) -> bool:
+        success, _ = self.simulate_time_verified(
+            cid,
+            uid,
+            classid,
+            scoid,
+            learning_time,
+            stop_check=stop_check,
+            initial_seconds=initial_seconds,
+        )
+        return success
+
+    @staticmethod
+    def _format_seconds(total_seconds: int) -> str:
+        hours, remainder = divmod(max(0, int(total_seconds)), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"

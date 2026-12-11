@@ -2,7 +2,7 @@
 WeLearn 自动学习工具 - 主窗口
 多用户管理中心
 """
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QMainWindow, QVBoxLayout, QWidget, QMenuBar, QMenu, QAction,
     QMessageBox, QStatusBar
@@ -22,6 +22,7 @@ class WeLearnUI(QMainWindow):
     def __init__(self):
         super().__init__()
         self.detail_dialogs = {}  # 存储打开的详情对话框
+        self._close_pending = False
         self.init_ui()
     
     def init_ui(self):
@@ -160,6 +161,8 @@ class WeLearnUI(QMainWindow):
         if username in self.detail_dialogs:
             del self.detail_dialogs[username]
         self.account_view.refresh_table()
+        if self._close_pending and not self.detail_dialogs:
+            QTimer.singleShot(0, self.close)
     
     def show_about(self):
         """显示关于对话框"""
@@ -186,12 +189,22 @@ class WeLearnUI(QMainWindow):
     
     def closeEvent(self, event):
         """关闭窗口时清理"""
-        # 关闭所有详情对话框
+        workers_running = False
         for dialog in list(self.detail_dialogs.values()):
+            if dialog.has_running_workers():
+                workers_running = True
+                self._close_pending = True
+                dialog.request_shutdown()
             dialog.close()
+
+        if workers_running:
+            self.status_bar.showMessage("正在安全停止后台任务，完成后将自动退出")
+            event.ignore()
+            return
+
         self.detail_dialogs.clear()
+        self._close_pending = False
         
-        # 强制退出应用
         from PyQt5.QtWidgets import QApplication
         QApplication.quit()
         event.accept()

@@ -74,6 +74,9 @@ class AccountView(QWidget):
         super().__init__(parent)
         self.account_manager = AccountManager()
         self.init_ui()
+        self.refresh_table()
+        if self.account_manager.last_error:
+            self.status_label.setText(self.account_manager.last_error)
     
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -143,7 +146,8 @@ class AccountView(QWidget):
                 self.refresh_table()
                 QMessageBox.information(self, "成功", "账号添加成功")
             else:
-                QMessageBox.warning(self, "警告", "该账号已存在")
+                message = self.account_manager.last_error or "该账号已存在"
+                QMessageBox.warning(self, "警告", message)
     
     def import_accounts(self):
         """从文件导入账号"""
@@ -157,7 +161,10 @@ class AccountView(QWidget):
                 QMessageBox.warning(self, "导入失败", error)
             else:
                 self.refresh_table()
-                QMessageBox.information(self, "导入成功", f"成功导入 {count} 个账号")
+                message = f"成功导入 {count} 个账号"
+                if self.account_manager.last_error:
+                    message += f"\n\n{self.account_manager.last_error}"
+                QMessageBox.information(self, "导入结果", message)
     
     def export_accounts(self):
         """导出账号到文件"""
@@ -189,12 +196,17 @@ class AccountView(QWidget):
         )
         
         if reply == QMessageBox.StandardButton.Yes:
+            failed = []
             # 从后往前删，避免索引问题
             for index in sorted(selected_rows, reverse=True):
                 row = index.row()
                 username = self.account_table.item(row, 0).text()
-                self.account_manager.remove_account(username)
+                if not self.account_manager.remove_account(username):
+                    failed.append(username)
             self.refresh_table()
+            if failed:
+                error = self.account_manager.last_error or "账号删除失败"
+                QMessageBox.warning(self, "删除失败", f"{error}\n\n{', '.join(failed)}")
     
     def on_row_double_clicked(self, index):
         """双击行打开详情"""

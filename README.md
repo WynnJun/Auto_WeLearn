@@ -229,7 +229,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 python -m unittest discover -s tests -v
 ```
 
-当前包含 34 个自动化测试，覆盖：
+当前包含 36 个自动化测试，覆盖：
 
 - 账号持久化
 - 中文日志和 UTF-8 编码

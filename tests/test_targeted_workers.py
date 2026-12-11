@@ -34,7 +34,7 @@ class TargetedWorkerTests(unittest.TestCase):
                     },
                 ], "成功"
 
-            def get_sco_details(self, cid, scoid, uid):
+            def get_sco_details(self, cid, scoid, uid, classid=""):
                 return True, {
                     "ret": 0,
                     "timelitsec": 1800,
@@ -65,6 +65,45 @@ class TargetedWorkerTests(unittest.TestCase):
         self.assertEqual(incomplete["required_seconds"], 1800)
         self.assertEqual(incomplete["used_seconds"], 838)
         self.assertEqual(incomplete["remaining_seconds"], 962)
+
+    def test_inspection_uses_learntime_when_time_details_are_missing(self):
+        class FakeInspectClient:
+            def get_sco_leaves(self, cid, uid, classid, unit_index):
+                return True, [
+                    {
+                        "id": "m-1-1-9",
+                        "location": "单元一 > 任务",
+                        "iscomplete": "未完成",
+                        "isvisible": "true",
+                        "learntime": "00:13:58",
+                    }
+                ], "成功"
+
+            def get_sco_details(self, cid, scoid, uid, classid=""):
+                return False, {}, "平台未返回该课程的要求时长"
+
+        thread = TargetedInspectThread(
+            FakeInspectClient(),
+            "course",
+            "user",
+            "class",
+            [(0, "第一单元")],
+        )
+        results = []
+        thread.inspection_finished.connect(
+            lambda success, courses, message: results.append(
+                (success, courses, message)
+            )
+        )
+
+        thread.run()
+
+        success, courses, message = results[0]
+        self.assertTrue(success)
+        self.assertIn("平台未返回", message)
+        self.assertEqual(courses[0]["used_seconds"], 838)
+        self.assertNotIn("remaining_seconds", courses[0])
+        self.assertEqual(courses[0]["duration_detail_error"], "平台未返回该课程的要求时长")
 
     def test_targeted_study_uses_selected_duration(self):
         class FakeStudyClient:
@@ -169,6 +208,37 @@ class TargetedWorkerTests(unittest.TestCase):
 
         self.assertFalse(success)
         self.assertIn("平台拒绝", message)
+
+    def test_sco_details_sends_study_course_referer(self):
+        class FakeSession:
+            def __init__(self):
+                self.headers = None
+
+            def post(self, *args, **kwargs):
+                self.headers = kwargs["headers"]
+                return FakeResponse(
+                    data={
+                        "ret": 0,
+                        "timelitsec": 1800,
+                        "useSeconds": 838,
+                    }
+                )
+
+        client = WeLearnClient()
+        client.session = FakeSession()
+
+        success, data, message = client.get_sco_details(
+            "course",
+            "sco",
+            "user",
+            "class",
+        )
+
+        self.assertTrue(success)
+        self.assertEqual(data["timelitsec"], 1800)
+        self.assertIn("classid=class", client.session.headers["Referer"])
+        self.assertEqual(client.session.headers["X-Requested-With"], "XMLHttpRequest")
+        self.assertEqual(message, "获取课程详情成功")
 
 
 if __name__ == "__main__":

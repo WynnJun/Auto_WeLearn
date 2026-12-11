@@ -707,16 +707,27 @@ class AccountDetailDialog(QDialog):
             self.log(f"检查未完成课程失败：{error}")
             return
 
+        inspection_warning = message
+        if message:
+            error_parts = [part for part in message.split("；") if part]
+            if len(error_parts) > 5:
+                inspection_warning = (
+                    f"{len(error_parts)} 门课程详情获取不完整，"
+                    "已使用默认 10 分钟计划时长；将鼠标移到时长框可查看原因"
+                )
         if self.targeted_window:
-            self.targeted_window.populate(courses, inspection_warning=message)
+            self.targeted_window.populate(
+                courses,
+                inspection_warning=inspection_warning,
+            )
         incomplete_count = sum(
             1 for course in courses if is_course_complete(course) is not True
         )
         self.log(
             f"检查完成：共 {len(courses)} 门课程，未完成 {incomplete_count} 门"
         )
-        if message:
-            self.log(f"检查提示：{message}")
+        if inspection_warning:
+            self.log(f"检查提示：{inspection_warning}")
         self.update_targeted_start_button()
 
     def update_targeted_start_button(self):

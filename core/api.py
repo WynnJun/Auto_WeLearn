@@ -159,7 +159,13 @@ class WeLearnClient:
             logger.exception("Unable to get course leaves for unit %s", unit_idx)
             return False, [], friendly_error(e, "获取单元详情失败")
 
-    def get_sco_details(self, cid, scoid, uid) -> Tuple[bool, Dict, str]:
+    def get_sco_details(
+        self,
+        cid,
+        scoid,
+        uid,
+        classid="",
+    ) -> Tuple[bool, Dict, str]:
         """Get required and used learning time for one SCO item."""
         try:
             response = self.session.post(
@@ -170,6 +176,13 @@ class WeLearnClient:
                     "cid": cid,
                     "scoid": scoid,
                 },
+                headers={
+                    "Referer": (
+                        f"{self.BASE_URL}/student/StudyCourse.aspx"
+                        f"?cid={cid}&classid={classid}&sco={scoid}"
+                    ),
+                    "X-Requested-With": "XMLHttpRequest",
+                },
                 timeout=10,
             )
             if response.status_code != 200:
@@ -178,10 +191,44 @@ class WeLearnClient:
             data = response.json()
             if data.get("ret", -1) != 0:
                 return False, {}, data.get("msg") or "平台未返回课程详情"
+            required_seconds = self._pick_number(
+                data,
+                "timelitsec",
+                "timelimitsec",
+                "timeLimitSec",
+                "required_seconds",
+            )
+            if required_seconds is None:
+                logger.warning(
+                    "SCO detail response did not contain a time limit for %s; keys=%s",
+                    scoid,
+                    sorted(data.keys()),
+                )
+                return False, data, "平台未返回该课程的要求时长"
             return True, data, "获取课程详情成功"
         except Exception as exc:
             logger.exception("Unable to get SCO details for %s", scoid)
             return False, {}, friendly_error(exc, "获取课程详情失败")
+
+    @staticmethod
+    def _pick_number(data, *keys):
+        for key in keys:
+            if key not in data:
+                continue
+            try:
+                return int(float(data[key]))
+            except (TypeError, ValueError):
+                continue
+        configs = data.get("configs")
+        if isinstance(configs, dict):
+            for key in keys:
+                if key not in configs:
+                    continue
+                try:
+                    return int(float(configs[key]))
+                except (TypeError, ValueError):
+                    continue
+        return None
 
     def submit_course_progress(self, cid, uid, classid, scoid, accuracy) -> Tuple[int, int, int, int]:
         way1_succeed, way1_failed, way2_succeed, way2_failed = 0, 0, 0, 0

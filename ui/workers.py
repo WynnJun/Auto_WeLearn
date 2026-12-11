@@ -93,6 +93,16 @@ class TargetedInspectThread(QThread):
         except (TypeError, ValueError):
             return default
 
+    @staticmethod
+    def _parse_clock_seconds(value):
+        parts = str(value or "").split(":")
+        if len(parts) != 3:
+            return 0
+        try:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+        except ValueError:
+            return 0
+
     def run(self):
         errors = []
         courses = []
@@ -143,6 +153,7 @@ class TargetedInspectThread(QThread):
                     self.cid,
                     course["id"],
                     self.uid,
+                    self.classid,
                 )
                 return course, success, data, message
 
@@ -160,11 +171,20 @@ class TargetedInspectThread(QThread):
                         continue
 
                     if not success:
+                        course["used_seconds"] = self._parse_clock_seconds(
+                            course.get("learntime")
+                        )
+                        course["duration_detail_error"] = message
                         errors.append(f"{course.get('location', course['id'])}：{message}")
                         continue
 
                     required_seconds = self._to_int(data.get("timelitsec"), 0)
-                    used_seconds = self._to_int(data.get("useSeconds"), 0)
+                    used_value = data.get("useSeconds")
+                    used_seconds = (
+                        self._parse_clock_seconds(course.get("learntime"))
+                        if used_value is None
+                        else self._to_int(used_value, 0)
+                    )
                     course["required_seconds"] = required_seconds
                     course["used_seconds"] = used_seconds
                     course["remaining_seconds"] = max(

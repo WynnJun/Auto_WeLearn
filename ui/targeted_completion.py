@@ -178,9 +178,11 @@ class TargetedCompletionPanel(QWidget):
             if from_platform:
                 duration_spin.setToolTip("根据平台要求时长与已学时长计算出的剩余时长")
             else:
-                duration_spin.setToolTip(
-                    "平台未返回该课程要求时长，使用默认值，可手动修改"
-                )
+                detail_error = course.get("duration_detail_error")
+                tooltip = "平台未返回该课程要求时长，使用默认 10 分钟，可手动修改"
+                if detail_error:
+                    tooltip += f"\n原因：{detail_error}"
+                duration_spin.setToolTip(tooltip)
             duration_spin.valueChanged.connect(self._on_duration_changed)
             self.table.setCellWidget(row, 5, duration_spin)
 
@@ -316,10 +318,7 @@ class TargetedCompletionPanel(QWidget):
                 item.setBackground(background)
         spin = self.table.cellWidget(row, 5)
         if spin:
-            spin.setStyleSheet(
-                f"QSpinBox {{ background: {background.name()}; "
-                "border: 1px solid #b8c4d4; padding: 2px; }}"
-            )
+            spin.setStyleSheet(f"background-color: {background.name()};")
 
     def _update_summary(self):
         total = len(self._rows)

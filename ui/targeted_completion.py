@@ -19,7 +19,6 @@ from PyQt5.QtWidgets import (
 )
 
 from core.course_tools import (
-    DEFAULT_COURSE_SECONDS,
     completion_label,
     extract_course_duration,
     format_duration,
@@ -135,12 +134,14 @@ class TargetedCompletionPanel(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
             completed = is_course_complete(course) is True
+            duration_failed = bool(course.get("duration_detail_error"))
+            selectable = not completed and not duration_failed
             if not completed:
                 incomplete_count += 1
 
             check_item = QTableWidgetItem()
             flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-            if not completed:
+            if selectable:
                 flags |= Qt.ItemFlag.ItemIsUserCheckable
                 check_item.setCheckState(Qt.CheckState.Unchecked)
             check_item.setFlags(flags)
@@ -158,6 +159,9 @@ class TargetedCompletionPanel(QWidget):
             if completed:
                 status_item.setText("已完成")
                 status_item.setForeground(QColor("#1b5e20"))
+            elif duration_failed:
+                status_item.setText("时长获取失败")
+                status_item.setForeground(QColor("#b71c1c"))
             else:
                 status_item.setText("未完成，待处理")
                 status_item.setForeground(QColor("#b43b00"))
@@ -170,19 +174,23 @@ class TargetedCompletionPanel(QWidget):
             self.table.setItem(row, 4, used_item)
 
             duration, from_platform = self._planned_seconds(course)
+            if duration_failed:
+                duration = 0
+                from_platform = False
             duration_spin = QSpinBox()
-            duration_spin.setRange(1, 86400)
+            duration_spin.setRange(0 if duration_failed else 1, 86400)
             duration_spin.setValue(duration)
             duration_spin.setSuffix(" 秒")
-            duration_spin.setEnabled(not completed)
-            if from_platform:
+            duration_spin.setEnabled(selectable)
+            if duration_failed:
+                duration_spin.setToolTip(
+                    "无法从平台获取该课程的真实要求时长，"
+                    "请重新检查或查看运行日志"
+                )
+            elif from_platform:
                 duration_spin.setToolTip("根据平台要求时长与已学时长计算出的剩余时长")
             else:
-                detail_error = course.get("duration_detail_error")
-                tooltip = "平台未返回该课程要求时长，使用默认 10 分钟，可手动修改"
-                if detail_error:
-                    tooltip += f"\n原因：{detail_error}"
-                duration_spin.setToolTip(tooltip)
+                duration_spin.setToolTip("平台返回的要求时长为 0 秒")
             duration_spin.valueChanged.connect(self._on_duration_changed)
             self.table.setCellWidget(row, 5, duration_spin)
 
@@ -190,10 +198,17 @@ class TargetedCompletionPanel(QWidget):
                 "row": row,
                 "course": dict(course),
                 "completed": completed,
+                "duration_failed": duration_failed,
             }
             self._apply_row_style(
                 row,
-                "completed" if completed else "incomplete",
+                (
+                    "completed"
+                    if completed
+                    else "error"
+                    if duration_failed
+                    else "incomplete"
+                ),
             )
 
         self.table.blockSignals(False)
@@ -212,7 +227,7 @@ class TargetedCompletionPanel(QWidget):
         selected = []
         for entry in self._rows.values():
             row = entry["row"]
-            if entry["completed"]:
+            if entry["completed"] or entry["duration_failed"]:
                 continue
             check_item = self.table.item(row, 0)
             if check_item.checkState() != Qt.CheckState.Checked:
@@ -220,13 +235,15 @@ class TargetedCompletionPanel(QWidget):
             spin = self.table.cellWidget(row, 5)
             course = dict(entry["course"])
             course["duration_seconds"] = spin.value()
+            if course["duration_seconds"] <= 0:
+                continue
             selected.append(course)
         return selected
 
     def select_all_incomplete(self):
         self.table.blockSignals(True)
         for entry in self._rows.values():
-            if not entry["completed"]:
+            if not entry["completed"] and not entry["duration_failed"]:
                 self.table.item(entry["row"], 0).setCheckState(Qt.CheckState.Checked)
         self.table.blockSignals(False)
         self._update_summary()
@@ -234,7 +251,7 @@ class TargetedCompletionPanel(QWidget):
     def select_none(self):
         self.table.blockSignals(True)
         for entry in self._rows.values():
-            if not entry["completed"]:
+            if not entry["completed"] and not entry["duration_failed"]:
                 self.table.item(entry["row"], 0).setCheckState(Qt.CheckState.Unchecked)
         self.table.blockSignals(False)
         self._update_summary()
@@ -310,6 +327,7 @@ class TargetedCompletionPanel(QWidget):
             "completed": "#e8f5e9",
             "running": "#e3f2fd",
             "failed": "#ffebee",
+            "error": "#ffebee",
         }
         background = QColor(color_map.get(state, "#ffffff"))
         for column in range(5):
@@ -326,13 +344,17 @@ class TargetedCompletionPanel(QWidget):
             1 for entry in self._rows.values() if not entry["completed"]
         )
         completed = total - incomplete
+        failed = sum(
+            1 for entry in self._rows.values() if entry["duration_failed"]
+        )
         selected = self.selected_courses()
         total_seconds = sum(course["duration_seconds"] for course in selected)
         hidden_text = ""
         if self.incomplete_only_checkbox.isChecked() and completed:
             hidden_text = f"，已隐藏已完成 {completed} 门"
+        failed_text = f"，时长获取失败 {failed} 门" if failed else ""
         self.summary_label.setText(
-            f"共 {total} 门，未完成 {incomplete} 门{hidden_text}，"
+            f"共 {total} 门，未完成 {incomplete} 门{failed_text}{hidden_text}，"
             f"已选择 {len(selected)} 门，"
             f"计划完成时长合计 {format_duration(total_seconds)}。"
         )
@@ -360,7 +382,10 @@ class TargetedCompletionPanel(QWidget):
                 return max(1, int(remaining)), True
             except (TypeError, ValueError):
                 pass
-        return extract_course_duration(course, DEFAULT_COURSE_SECONDS)
+        duration, from_platform = extract_course_duration(course, 1)
+        if from_platform:
+            return duration, True
+        return 0, False
 
 
 class TargetedCompletionWindow(QDialog):

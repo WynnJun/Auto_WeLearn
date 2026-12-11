@@ -162,7 +162,13 @@ class TargetedInspectThread(QThread):
                     executor.submit(load_details, course)
                     for course in detail_courses
                 ]
+                completed_details = 0
                 for future in as_completed(futures):
+                    completed_details += 1
+                    self.inspection_progress.emit(
+                        f"正在读取真实课程时长："
+                        f"{completed_details}/{len(detail_courses)}"
+                    )
                     try:
                         course, success, data, message = future.result()
                     except Exception as exc:

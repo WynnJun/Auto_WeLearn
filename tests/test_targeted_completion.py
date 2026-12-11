@@ -111,6 +111,25 @@ class TargetedCompletionPanelTests(unittest.TestCase):
         self.assertNotEqual(todo_color, done_color)
         self.assertEqual(done_color, "#e8f5e9")
 
+    def test_course_with_missing_real_duration_is_not_selectable(self):
+        course = {
+            "id": "unknown-time",
+            "unit_index": 0,
+            "unit_name": "第一单元",
+            "location": "无法读取时长的课程",
+            "iscomplete": "未完成",
+            "used_seconds": 838,
+            "duration_detail_error": "平台未返回该课程的要求时长",
+        }
+        self.panel.populate([course])
+
+        self.assertEqual(self.panel.table.item(0, 3).text(), "时长获取失败")
+        self.assertEqual(self.panel.table.cellWidget(0, 5).value(), 0)
+        self.assertFalse(self.panel.table.cellWidget(0, 5).isEnabled())
+        self.panel.select_all_incomplete()
+        self.assertEqual(self.panel.selected_courses(), [])
+        self.assertIn("时长获取失败 1 门", self.panel.summary_label.text())
+
     def test_finish_marks_course_as_platform_confirmed(self):
         course = {
             "id": "m-1-1-9",

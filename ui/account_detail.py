@@ -683,7 +683,7 @@ class AccountDetailDialog(QDialog):
             self.uid,
             self.classid,
             selected_units,
-            max_concurrent=8,
+            max_concurrent=1,
         )
         self.targeted_inspect_thread.inspection_progress.connect(
             self.on_targeted_inspection_progress
@@ -712,8 +712,8 @@ class AccountDetailDialog(QDialog):
             error_parts = [part for part in message.split("；") if part]
             if len(error_parts) > 5:
                 inspection_warning = (
-                    f"{len(error_parts)} 门课程详情获取不完整，"
-                    "已使用默认 10 分钟计划时长；将鼠标移到时长框可查看原因"
+                    f"{len(error_parts)} 门课程未能取得真实要求时长，"
+                    "相关课程已禁用，请重新检查或查看运行日志"
                 )
         if self.targeted_window:
             self.targeted_window.populate(

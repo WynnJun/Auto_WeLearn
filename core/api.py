@@ -1,4 +1,5 @@
 import logging
+import random
 import re
 import time
 import requests
@@ -167,45 +168,69 @@ class WeLearnClient:
         classid="",
     ) -> Tuple[bool, Dict, str]:
         """Get required and used learning time for one SCO item."""
+        success, data, message = self.start_sco_session(
+            cid,
+            uid,
+            classid,
+            scoid,
+        )
+        if not success:
+            return False, data, message
+
+        required_seconds = self._pick_number(
+            data,
+            "timelitsec",
+            "timelimitsec",
+            "timeLimitSec",
+            "required_seconds",
+        )
+        if required_seconds is None:
+            logger.warning(
+                "Start SCO response did not contain a time limit for %s; keys=%s",
+                scoid,
+                sorted(data.keys()),
+            )
+            return False, data, "平台未返回该课程的要求时长"
+        return True, data, "获取课程详情成功"
+
+    def start_sco_session(
+        self,
+        cid,
+        uid,
+        classid,
+        scoid,
+    ) -> Tuple[bool, Dict, str]:
+        """Start one SCO and return its real time limit and used time."""
         try:
+            headers = {
+                "Referer": (
+                    f"{self.BASE_URL}/student/StudyCourse.aspx"
+                    f"?cid={cid}&classid={classid}&sco={scoid}"
+                ),
+                "X-Requested-With": "XMLHttpRequest",
+            }
             response = self.session.post(
                 f"{self.BASE_URL}/Ajax/SCO.aspx",
                 params={"uid": uid},
                 data={
-                    "action": "scoAddr",
+                    "action": "startsco160928",
                     "cid": cid,
                     "scoid": scoid,
+                    "uid": uid,
+                    "classid": classid,
+                    "tid": "-1",
+                    "nocache": str(random.random()),
                 },
-                headers={
-                    "Referer": (
-                        f"{self.BASE_URL}/student/StudyCourse.aspx"
-                        f"?cid={cid}&classid={classid}&sco={scoid}"
-                    ),
-                    "X-Requested-With": "XMLHttpRequest",
-                },
+                headers=headers,
                 timeout=10,
             )
             if response.status_code != 200:
-                return False, {}, f"获取课程详情失败，状态码：{response.status_code}"
+                return False, {}, f"开始课程失败，状态码：{response.status_code}"
 
             data = response.json()
             if data.get("ret", -1) != 0:
-                return False, {}, data.get("msg") or "平台未返回课程详情"
-            required_seconds = self._pick_number(
-                data,
-                "timelitsec",
-                "timelimitsec",
-                "timeLimitSec",
-                "required_seconds",
-            )
-            if required_seconds is None:
-                logger.warning(
-                    "SCO detail response did not contain a time limit for %s; keys=%s",
-                    scoid,
-                    sorted(data.keys()),
-                )
-                return False, data, "平台未返回该课程的要求时长"
-            return True, data, "获取课程详情成功"
+                return False, data, data.get("msg") or "平台拒绝读取该课程时长"
+            return True, data, "获取课程时长成功"
         except Exception as exc:
             logger.exception("Unable to get SCO details for %s", scoid)
             return False, {}, friendly_error(exc, "获取课程详情失败")
@@ -328,31 +353,32 @@ class WeLearnClient:
                 "scoid": scoid,
             }
             common_headers = {
-                "Referer": f"{self.BASE_URL}/student/StudyCourse.aspx"
+                "Referer": (
+                    f"{self.BASE_URL}/student/StudyCourse.aspx"
+                    f"?cid={cid}&classid={classid}&sco={scoid}"
+                ),
+                "X-Requested-With": "XMLHttpRequest",
             }
             ajax_url = f"{self.BASE_URL}/Ajax/SCO.aspx"
 
-            start_response = self.session.post(
-                ajax_url,
-                params={"uid": uid},
-                data={
-                    **common_data,
-                    "action": "startsco160928",
-                    "classid": classid,
-                    "tid": "-1",
-                },
-                headers=common_headers,
-                timeout=10,
+            started, start_data, start_message = self.start_sco_session(
+                cid,
+                uid,
+                classid,
+                scoid,
             )
-            if start_response.status_code != 200:
-                return False, f"开始学习失败，状态码：{start_response.status_code}"
-            start_data = start_response.json()
-            if start_data.get("ret", -1) != 0:
-                return False, start_data.get("msg") or "平台拒绝开始本次学习"
+            if not started:
+                return False, start_message
             if str(start_data.get("enableview", "")).lower() == "true":
                 return False, "该课程当前处于复习模式，平台不会记录学习时长"
 
-            required_seconds = int(start_data.get("timelitsec") or learning_time)
+            required_seconds = self._pick_number(
+                start_data,
+                "timelitsec",
+                "timelimitsec",
+                "timeLimitSec",
+                "required_seconds",
+            ) or learning_time
             initial_seconds = max(0, int(initial_seconds))
             total_seconds = initial_seconds
 
